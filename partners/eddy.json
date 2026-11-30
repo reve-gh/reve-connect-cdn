@@ -1,6 +1,6 @@
 {
  "schema": "reve-connect/partner-config/1",
- "built_at": "2026-11-16T15:58:15+00:00",
+ "built_at": "2026-11-30T19:52:07+00:00",
  "partner": {
   "id": "eddy",
   "name": "EDDY",
@@ -17,57 +17,6 @@
   "collect": "https://lgxbczjfqvseydvnzltu.supabase.co/functions/v1/collect"
  },
  "products": {
-  "alexa-top-x-charli-evans-harbor-island-waves-ikat": {
-   "reve_handle": "alexa-top-tasha-short-set",
-   "title": "Alexa & Tasha Set",
-   "image": "https://cdn.shopify.com/s/files/1/0954/9247/3196/files/alexa-top-tasha-short-set_model_front_3x4_1K.jpg?v=1786989262",
-   "retail_cents": 42600,
-   "fixed_fees": [
-    {
-     "name": "Cleaning",
-     "price_cents": 0
-    },
-    {
-     "name": "Shipping",
-     "price_cents": 0
-    }
-   ],
-   "units": [
-    {
-     "variant_id": 54334188650860,
-     "size": "L",
-     "partner_variant_ids": [
-      48228124885248
-     ],
-     "periods": [
-      {
-       "global_id": "gid://supercycle/CalendarOption/246896",
-       "label": "4 days",
-       "days": 4,
-       "nights": 3,
-       "selling_plan_id": 693888156012,
-       "price_cents": 6500
-      },
-      {
-       "global_id": "gid://supercycle/CalendarOption/246897",
-       "label": "7 days",
-       "days": 7,
-       "nights": 6,
-       "selling_plan_id": 693888188780,
-       "price_cents": 8500
-      },
-      {
-       "global_id": "gid://supercycle/CalendarOption/246898",
-       "label": "14 days",
-       "days": 14,
-       "nights": 13,
-       "selling_plan_id": 693888221548,
-       "price_cents": 10500
-      }
-     ]
-    }
-   ]
-  },
   "ariana-dress-raspberry": {
    "reve_handle": "ariana-dress-in-raspberry",
    "title": "Ariana Dress in Raspberry",
@@ -438,57 +387,6 @@
     }
    ]
   },
-  "lydia-dress-lucca-green": {
-   "reve_handle": "lydia-dress",
-   "title": "Lydia Dress in Lucca Green",
-   "image": "https://cdn.shopify.com/s/files/1/0954/9247/3196/files/lydia-dress-lucca-green_model_front_3x4_2K.jpg?v=1791497148",
-   "retail_cents": 26800,
-   "fixed_fees": [
-    {
-     "name": "Cleaning",
-     "price_cents": 0
-    },
-    {
-     "name": "Shipping",
-     "price_cents": 0
-    }
-   ],
-   "units": [
-    {
-     "variant_id": 67657322398060,
-     "size": "M",
-     "partner_variant_ids": [
-      48061965795584
-     ],
-     "periods": [
-      {
-       "global_id": "gid://supercycle/CalendarOption/280485",
-       "label": "4 days",
-       "days": 4,
-       "nights": 3,
-       "selling_plan_id": 694110749036,
-       "price_cents": 5000
-      },
-      {
-       "global_id": "gid://supercycle/CalendarOption/280486",
-       "label": "7 days",
-       "days": 7,
-       "nights": 6,
-       "selling_plan_id": 694110781804,
-       "price_cents": 5500
-      },
-      {
-       "global_id": "gid://supercycle/CalendarOption/280487",
-       "label": "14 days",
-       "days": 14,
-       "nights": 13,
-       "selling_plan_id": 694110814572,
-       "price_cents": 6500
-      }
-     ]
-    }
-   ]
-  },
   "lydia-dress-magnolia-green-embroidery": {
    "reve_handle": "lydia-dress-in-magnolia-green-embroidery",
    "title": "Lydia Dress in Magnolia Green Embroidery",
@@ -740,57 +638,6 @@
        "nights": 13,
        "selling_plan_id": 693975417196,
        "price_cents": 11000
-      }
-     ]
-    }
-   ]
-  },
-  "tasha-short-x-charli-evans-harbor-island-waves-ikat": {
-   "reve_handle": "alexa-top-tasha-short-set",
-   "title": "Alexa & Tasha Set",
-   "image": "https://cdn.shopify.com/s/files/1/0954/9247/3196/files/alexa-top-tasha-short-set_model_front_3x4_1K.jpg?v=1786989262",
-   "retail_cents": 42600,
-   "fixed_fees": [
-    {
-     "name": "Cleaning",
-     "price_cents": 0
-    },
-    {
-     "name": "Shipping",
-     "price_cents": 0
-    }
-   ],
-   "units": [
-    {
-     "variant_id": 54334188650860,
-     "size": "L",
-     "partner_variant_ids": [
-      48228129734912
-     ],
-     "periods": [
-      {
-       "global_id": "gid://supercycle/CalendarOption/246896",
-       "label": "4 days",
-       "days": 4,
-       "nights": 3,
-       "selling_plan_id": 693888156012,
-       "price_cents": 6500
-      },
-      {
-       "global_id": "gid://supercycle/CalendarOption/246897",
-       "label": "7 days",
-       "days": 7,
-       "nights": 6,
-       "selling_plan_id": 693888188780,
-       "price_cents": 8500
-      },
-      {
-       "global_id": "gid://supercycle/CalendarOption/246898",
-       "label": "14 days",
-       "days": 14,
-       "nights": 13,
-       "selling_plan_id": 693888221548,
-       "price_cents": 10500
       }
      ]
     }

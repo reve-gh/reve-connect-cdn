@@ -33,7 +33,11 @@
   "use strict";
 
   var SCHEMA = "reve-connect/partner-config/1";
-  var VERSION = "1.2.0";
+  var VERSION = "1.3.0";
+  /* The partner's Add to cart in its form: a submit button, and a <button> with no type is one (HTML's default).
+     Antipodean's (Tailor theme, 2026-11-06) has no type: [type=submit] alone found nothing to fit the Rêve button
+     under, and a page whose mount_after missed had no form to fall back on. */
+  var ADD_TO_CART = "[type=submit], button:not([type])";
 
   // ---------------------------------------------------------------- pure helpers (unit-tested)
 
@@ -526,6 +530,89 @@
     return null;
   }
 
+  /* On screen with a box of its own, and in the flow (inFlow). */
+  function shown(e) {
+    var r = e.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && inFlow(e);
+  }
+
+  /* Words on a partner's Add to cart, its pre-order form included, in the languages partners sell in. A product
+   * form's other buttons with no type (size swatches, quantity steps) carry none of them; NOT_CART names the ones
+   * that carry such a word and are something else ("Add to wishlist"). */
+  var CART_WORDS = /\b(add|bag|cart|basket|buy|pre-?order|panier|warenkorb|carrito|cesta|carrello|sacola|winkelwagen)\b/i;
+  var NOT_CART = /wish|favou?rite|size ?(guide|chart)|\bshare\b|\bzoom\b/i;
+
+  /* How much a button looks like the partner's Add to cart. label: its words (aria-label, value, text); submit: a
+   * type="submit" button; add: Shopify's name="add"; script: a type="button" button (an Add to cart the theme's
+   * script works: Denimist's and Nana Jacqueline's, 2026-11-24), which counts only when its words or name say so.
+   * -> 0 its words say so (or name="add"), 1 another submit button, 2 any other button with no type, -1 a button
+   * that is something else. */
+  function cartRank(label, submit, add, script) {
+    label = String(label || "");
+    if (NOT_CART.test(label)) return -1;
+    if (add || CART_WORDS.test(label)) return 0;
+    // L'Agence's (2026-11-24): "Select Size" until a size is picked, then Add to cart, in the same slot; last choice
+    if (script) return SIZE_FIRST.test(label) ? 2 : -1;
+    return submit ? 1 : 2;
+  }
+  var SIZE_FIRST = /\b(select|choose|pick)\b.{0,12}\bsize\b/i;
+
+  /* Where the widget looks for Add to cart: the form's submit buttons and <button>s with no type (ADD_TO_CART), plus
+   * script-worked buttons and Shopify's name="add" (cartRank keeps only those that say they are Add to cart). */
+  var CART_CANDIDATES = ADD_TO_CART + ", button[type=button], [name=add]";
+
+  function cartLabel(e) {
+    return [e.getAttribute("aria-label") || "", e.value || "", e.textContent || ""].join(" ").replace(/\s+/g, " ").trim().slice(0, 120);
+  }
+
+  /* The partner's Add to cart in scope (their product form, or a box around a placeholder), on screen and in the
+   * flow. The partner's cart_button when it names one (the first such match); else the best of the scope's submit
+   * buttons and <button>s with no type by cartRank, the first in page order among equals: Miguelina's form has its
+   * size dropdown before Add to cart, and the first button in it was the size dropdown's (2026-11-24). best: the
+   * worst rank taken (0 when only a button that says it is Add to cart will do). keep: a further test per button. */
+  function cartButton(scope, cartSel, best, keep) {
+    if (!scope || !scope.querySelectorAll) return null;
+    var sel = cartSel || CART_CANDIDATES, found = [], pick = null, rank = best == null ? 2 : best;
+    try {
+      if (scope.matches && scope.matches(sel)) found.push(scope);
+      [].push.apply(found, scope.querySelectorAll(sel));
+    } catch (e) { return null; }
+    for (var i = 0; i < found.length; i++) {
+      var b = found[i];
+      if (!shown(b) || (keep && !keep(b))) continue;
+      if (cartSel) return b;
+      var type = (b.getAttribute("type") || "").toLowerCase();
+      var r = cartRank(cartLabel(b), type === "submit", b.getAttribute("name") === "add", type === "button");
+      if (r >= 0 && (pick === null ? r <= rank : r < rank)) { pick = b; rank = r; if (r === 0) break; }
+    }
+    return pick;
+  }
+
+  /* The Add to cart a Rêve button matches: its product form's (the button goes right after the form), else, for a
+   * placeholder the partner put somewhere in the product section, the nearest one in the same column, looking out
+   * up to six boxes from the placeholder and taking only a button that says it is Add to cart. null: none on screen
+   * (a phone layout whose only Add to cart floats in a fixed bar, a sold-out piece whose button is hidden). */
+  function cartFor(host, form, cartSel) {
+    var hr = host.getBoundingClientRect();
+    if (!(hr.width > 0)) return null;
+    function column(b) { var r = b.getBoundingClientRect(); return r.left < hr.right - 1 && r.right > hr.left + 1; }
+    var atc = form ? cartButton(form, cartSel, 2, column) : null;
+    for (var n = host.parentElement, i = 0; !atc && n && n !== document.body && i < 6; n = n.parentElement, i++) {
+      atc = cartButton(n, cartSel, 0, column);
+    }
+    return atc;
+  }
+
+  /* Where a host goes to match its Add to cart: hostRect and atcRect as laid out now, marginLeft the host's margin-left
+   * now (px). -> { width, marginLeft, done } (done: already within half a pixel), or null when either has no box. The
+   * host moves by its margin-left, so the gap between the two left edges is added to it. */
+  function widthMatch(hostRect, atcRect, marginLeft) {
+    if (!hostRect || !atcRect || !(hostRect.width > 0) || !(atcRect.width > 0)) return null;
+    var dx = atcRect.left - hostRect.left;
+    return { width: Math.round(atcRect.width * 100) / 100, marginLeft: Math.round(((marginLeft || 0) + dx) * 100) / 100,
+             done: Math.abs(dx) < 0.5 && Math.abs(atcRect.width - hostRect.width) < 0.5 };
+  }
+
   function readPartnerVariant(form) {
     var input = form && form.querySelector("input[name='id']:not([disabled]), select[name='id']");
     if (input && input.value) return input.value;
@@ -538,13 +625,16 @@
     var form = sel ? findAnchor(sel) : null;
     if (!form) {
       var forms = document.querySelectorAll("form[action*='/cart/add']");
-      for (var i = 0; i < forms.length; i++) if (forms[i].querySelector("[type='submit']")) { form = forms[i]; break; }
+      for (var i = 0; i < forms.length; i++) if (forms[i].querySelector(ADD_TO_CART)) { form = forms[i]; break; }
     }
     return form;
   }
 
   var CSS_BUTTON = [
-    ":host{display:block;margin:12px 0 0;font:inherit;color:inherit;-webkit-font-smoothing:antialiased}",
+    // the page's font and colour, never its casing or spacing: Rosetta Getty's buy box is uppercase and letter-spaced,
+    // and the button read "RÊVE FROM $95" (2026-11-24; text-transform and letter-spacing inherit into a shadow root)
+    ":host{display:block;margin:12px 0 0;font:inherit;color:inherit;-webkit-font-smoothing:antialiased;",
+    "  text-transform:none;letter-spacing:normal;word-spacing:normal;font-style:normal;text-align:left}",
     ".rc{--ink:#2b2326;--rose:#83545f;--blush:#f3e3e3;--sage:#98b3a6;--cream:#f4f0ec;",
     "  --serif:'Cormorant Garamond',Cormorant,'Iowan Old Style','Palatino Linotype',Palatino,Georgia,serif}",
     // quieter than the partner's Add to cart: one line, hairline border, the blush fill only on hover
@@ -560,8 +650,18 @@
     ".arrow{flex:none;color:var(--rose);transition:transform .25s ease}",
     "button.cta:hover .arrow{transform:translateX(2px)}",
     ".note{margin:6px 0 0;font-size:11.5px;opacity:.62}",
+    // a dark page (its text is light, lightText): the button takes the page's light text, a light hairline and a
+    // lighter rose. Denimist and LaQuan Smith (2026-11-24): the ink-on-black button could hardly be seen
+    ".dark button.cta{color:inherit;border-color:rgba(255,255,255,.38)}",
+    ".dark button.cta:hover{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.62)}",
+    ".dark .mark,.dark .arrow{color:#e7bfc8}",
+    ".dark .note{opacity:.78}",
     // a narrow buy column keeps the mark and the price; the aria-label keeps the full name
     ".narrow .lead{display:none}",
+    // and an Add to cart too narrow even for that (Rodarte's, 136px beside Buy with Shop, 2026-11-24): the arrow
+    // goes and the sides come in ("RÊVE from $235"), then, only if still too narrow, "from" ("RÊVE $235", which the
+    // review read as a flat price)
+    ".tight button.cta{padding-left:9px;padding-right:9px;gap:6px}.tight .arrow{display:none}.tighter .from{display:none}",
     "@media (prefers-reduced-motion:reduce){*{transition:none!important}}"
   ].join("\n");
 
@@ -700,20 +800,137 @@
       // Staud's `.product__content div:empty{display:none!important}` (2026-10-22) hides it; the inline rule wins
       host.style.setProperty("display", "block", "important");
       this.form.insertAdjacentElement("afterend", host);
-      // a theme that narrows its buy column on the form itself (Ulla Johnson: max-width 90%) would
-      // leave the button sticking out past Add to cart; the host takes the form's cap
+      // with no Add to cart on screen to match (fitWidth), the button keeps to the form: a theme that narrows its buy
+      // column on the form itself (Ulla Johnson: max-width 90%) would leave it sticking out, so the host takes the cap
       var fs = getComputedStyle(this.form), cap = fs.maxWidth;
       if (cap && cap !== "none") {
-        host.style.maxWidth = cap;
         // and a capped form centred in its column (Cara Cara: 325px, auto margins) has the button centred under it
         var ml = parseFloat(fs.marginLeft) || 0, mr = parseFloat(fs.marginRight) || 0;
-        if (ml > 0 && Math.abs(ml - mr) < 1) { host.style.marginLeft = "auto"; host.style.marginRight = "auto"; }
+        host.__reveCap = { maxWidth: cap, centre: ml > 0 && Math.abs(ml - mr) < 1 };
       }
+      columnWidth(host);
       this.hosts = [host];
     }
     this.hosts.forEach(function (h) { self.drawButton(h); });
+    this.watchWidth();
     emit("reve_connect_view", { partner: this.cfg.partner.id, product: this.handle });
     this.watchSeen();
+  };
+
+  var MATCHED = ["width", "max-width", "min-width", "margin-left", "margin-right", "margin-top", "box-sizing"];
+
+  /* A host back on its buy column: what fitWidth set is gone (a placeholder gets back any inline width its partner
+   * gave it), and a host after the form takes the form's cap again. */
+  function columnWidth(host) {
+    var was = host.__reveInline || {};
+    MATCHED.forEach(function (p) {
+      host.style.removeProperty(p);
+      if (was[p]) host.style.setProperty(p, was[p][0], was[p][1]);
+    });
+    host.__reveInline = null;
+    host.__reveMatched = null;
+    var cap = host.__reveCap;
+    if (cap) {
+      host.style.maxWidth = cap.maxWidth;
+      if (cap.centre) { host.style.marginLeft = "auto"; host.style.marginRight = "auto"; }
+    }
+  }
+
+  /* Sam 2026-11-24: "Have the reve button always match the add to cart button in terms of width". Each host takes
+   * its Add to cart's width and left edge (cartFor, widthMatch): 16 Arlington's button stopped at 70% of Add to cart,
+   * Kamperett's ran 540px beside a 300px one, Hayley Menzies' sat left of a centred Pre-order. Measured again when
+   * the page moves (watchWidth). With no Add to cart on screen the host keeps its last match until the window
+   * changes size, then goes back to its buy column (columnWidth). */
+  Widget.prototype.fitWidth = function () {
+    var self = this;
+    (this.hosts || []).forEach(function (h) {
+      if (!h.isConnected || !h.getClientRects().length) return;
+      var atc = h.__reveCart;
+      if (!atc || !atc.isConnected || !shown(atc)) {
+        atc = h.__reveCart = cartFor(h, self.form, self.cfg.partner.cart_button);
+        if (atc && self.widthRO) self.widthRO.observe(atc);
+      }
+      if (!atc) {
+        if (h.__reveMatched && h.__reveMatched !== window.innerWidth) columnWidth(h);
+        return;
+      }
+      // twice at most: a layout where the margin does not move the host one for one gets one more look
+      for (var i = 0; i < 2; i++) {
+        var m = widthMatch(h.getBoundingClientRect(), atc.getBoundingClientRect(), parseFloat(getComputedStyle(h).marginLeft) || 0);
+        if (!m || m.done) break;
+        keepInline(h);
+        h.style.setProperty("box-sizing", "border-box", "important");
+        h.style.setProperty("width", m.width + "px", "important");
+        h.style.setProperty("max-width", "none", "important");
+        h.style.setProperty("min-width", "0", "important");
+        h.style.setProperty("margin-left", m.marginLeft + "px", "important");
+        h.style.setProperty("margin-right", "auto", "important");
+        h.__reveMatched = window.innerWidth || 1;
+      }
+      // and GAP under it: a theme that zeroes what follows its form left the button glued to Add to cart once both
+      // were one width (AYR, Altuzarra, Jean Erica, Kamperett, 2026-11-24). Three looks: margins collapse
+      for (var j = 0; j < 3; j++) {
+        var hr = h.getBoundingClientRect(), ar = atc.getBoundingClientRect();
+        var top = gapFix(hr.top, ar.top, ar.bottom, parseFloat(getComputedStyle(h).marginTop) || 0, GAP);
+        if (top === null) break;
+        keepInline(h);
+        h.style.setProperty("margin-top", top + "px", "important");
+      }
+    });
+  };
+
+  var GAP = 12;     // px between Add to cart and the Rêve button, as :host's margin-top draws it on most themes
+
+  /* The host's margin-top that leaves `want` px between Add to cart (above it) and the button. -> px, or null when the
+   * gap is already there (within half a pixel), or Add to cart is not above the button (beside it, below it, or
+   * overlapping it by more than `want`: a layout to leave alone). */
+  function gapFix(hostTop, atcTop, atcBottom, marginTop, want) {
+    var gap = hostTop - atcBottom;
+    if (!(atcTop < hostTop) || gap >= want - 0.5 || gap < -want) return null;
+    return Math.round(((marginTop || 0) + want - gap) * 100) / 100;
+  }
+
+  /* The partner's own inline values for what fitWidth writes, kept once so columnWidth can give them back. */
+  function keepInline(h) {
+    if (h.__reveInline) return;
+    h.__reveInline = {};
+    MATCHED.forEach(function (p) {
+      var v = h.style.getPropertyValue(p);
+      if (v) h.__reveInline[p] = [v, h.style.getPropertyPriority(p)];
+    });
+  }
+
+  /* fitWidth now, on the next frame, when the page's fonts and images are in, when the window, the buy column or
+   * the Add to cart changes size, and every 700ms (a theme that swaps its Add to cart, or moves it, resizes nothing
+   * we watch). Each pass reads two boxes per button and writes only when they differ. */
+  Widget.prototype.watchWidth = function () {
+    var self = this, queued = false;
+    var frame = window.requestAnimationFrame ? function (f) { window.requestAnimationFrame(f); } : function (f) { setTimeout(f, 16); };
+    function soon() {
+      if (queued) return;
+      queued = true;
+      frame(function () { queued = false; self.fitWidth(); });
+    }
+    if (typeof ResizeObserver === "function") {
+      this.widthRO = new ResizeObserver(soon);       // its callbacks wait a frame: a change made inside one loops
+      this.hosts.forEach(function (h) {
+        if (h.parentElement) self.widthRO.observe(h.parentElement);
+        if (h.__reveCart) self.widthRO.observe(h.__reveCart);
+      });
+      if (this.form) this.widthRO.observe(this.form);
+    }
+    this.fitWidth();
+    soon();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(soon, function () { });
+    window.addEventListener("resize", soon);
+    window.addEventListener("load", soon);
+    this.fitTimer = setInterval(soon, 700);
+    this.unwatchWidth = function () {
+      window.removeEventListener("resize", soon);
+      window.removeEventListener("load", soon);
+      if (self.widthRO) { self.widthRO.disconnect(); self.widthRO = null; }
+      clearInterval(self.fitTimer);
+    };
   };
 
   /* Still on the page: a storefront that swaps pages in the browser removes or reuses the placeholder. */
@@ -727,9 +944,11 @@
   Widget.prototype.destroy = function () {
     if (this.isOpen) this.close();
     clearInterval(this.syncTimer);
+    if (this.unwatchWidth) this.unwatchWidth();
     if (this.seenIO) { this.seenIO.disconnect(); this.seenIO = null; }
     (this.hosts || []).forEach(function (h) {
-      if (h.hasAttribute("data-reve-connect")) { if (h.shadowRoot) h.shadowRoot.innerHTML = ""; }
+      // the partner's placeholder stays on their page: it gets its own width back
+      if (h.hasAttribute("data-reve-connect")) { if (h.shadowRoot) h.shadowRoot.innerHTML = ""; columnWidth(h); h.__reveCart = null; }
       else if (h.parentNode) h.parentNode.removeChild(h);
     });
     var panel = this.root && this.root.host;
@@ -746,14 +965,21 @@
     return Math.max(4, Math.floor((want - 1 - content) / 2));
   }
 
-  function fitUnderAddToCart(cta, form, cartSel) {
-    if (!cta || !form || typeof getComputedStyle !== "function") return;
-    var atc = null;
-    try { atc = cartSel ? (form.matches(cartSel) ? form : form.querySelector(cartSel)) : form.querySelector('[type=submit]'); } catch (e) { }
-    if (!atc) return;
+  /* atc: the Add to cart this button matches (cartFor). */
+  function fitUnderAddToCart(cta, atc) {
+    if (!cta || !atc || typeof getComputedStyle !== "function") return;
     var cs = getComputedStyle(cta), pad = fitPadding(cta.getBoundingClientRect().height, atc.getBoundingClientRect().height,
                                                    parseFloat(cs.paddingTop) || 0, parseFloat(cs.paddingBottom) || 0);
     if (pad !== null) { cta.style.paddingTop = pad + "px"; cta.style.paddingBottom = pad + "px"; }
+  }
+
+  /* Whether a CSS colour ("rgb(r, g, b)" / "rgba(...)") is light text: its relative luminance over 0.55. The page's
+   * text colour where the button sits; light text means a dark page. Anything unreadable is not light. */
+  function lightText(color) {
+    var m = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/.exec(String(color || ""));
+    if (!m) return false;
+    var lin = function (c) { c = Math.min(255, +c) / 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+    return 0.2126 * lin(m[1]) + 0.7152 * lin(m[2]) + 0.0722 * lin(m[3]) > 0.55;
   }
 
   Widget.prototype.drawButton = function (host) {
@@ -767,21 +993,25 @@
                      onclick: function () { self.open(); } }, [
         el("span", { class: "lead", text: "Rent it through" }),
         el("span", { class: "mark", text: "RÊVE" }),
-        el("span", { class: "price", text: from }),
+        el("span", { class: "price" }, [el("span", { class: "from", text: "from " }), formatMoney(fromPrice(p))]),
         el("span", { class: "arrow", "aria-hidden": "true", text: "→" })
       ]),
       el("p", { class: "note", text: buttonNote(p) })
     ]);
     shadow.appendChild(el("style", { text: CSS_BUTTON }));
     shadow.appendChild(rc);
-    fitUnderAddToCart(rc.querySelector("button.cta"), this.form, this.cfg.partner.cart_button);
-    // drop "Rent it through" whole when the partner's font and column can't fit it (it shrinks first).
-    // Not a container query: containment would collapse the button in a theme that sizes it to its content.
-    var lead = rc.querySelector(".lead");
+    if (lightText(getComputedStyle(host).color)) rc.classList.add("dark");
+    fitUnderAddToCart(rc.querySelector("button.cta"), host.__reveCart = cartFor(host, this.form, this.cfg.partner.cart_button));
+    // drop "Rent it through" whole when the partner's font and column can't fit it (it shrinks first), then "from"
+    // and the arrow when even that does not fit (tight). Not a container query: containment would collapse the
+    // button in a theme that sizes it to its content.
+    var lead = rc.querySelector(".lead"), cta = rc.querySelector("button.cta");
     if (typeof ResizeObserver === "function") {
       new ResizeObserver(function () {
-        rc.classList.remove("narrow");
+        rc.classList.remove("narrow", "tight", "tighter");
         if (lead.scrollWidth > lead.clientWidth) rc.classList.add("narrow");
+        if (cta.scrollWidth > cta.clientWidth + 1) rc.classList.add("tight");
+        if (cta.scrollWidth > cta.clientWidth + 1) rc.classList.add("tighter");
       }).observe(host);
     }
   };
@@ -1234,5 +1464,7 @@
     bucket: bucket, worthRenting: worthRenting, validConfig: validConfig, boot: boot,
     pageViewId: pageViewId, deviceOf: deviceOf, productFacts: productFacts, sizeLabel: sizeLabel, batchBody: batchBody, gaIds: gaIds,
     daysBetween: daysBetween, Tracker: Tracker, watchBuys: watchBuys, analyticsChoice: analyticsChoice, fitPadding: fitPadding,
+    fitUnderAddToCart: fitUnderAddToCart, ADD_TO_CART: ADD_TO_CART, lightText: lightText,
+    cartRank: cartRank, cartButton: cartButton, cartFor: cartFor, cartLabel: cartLabel, widthMatch: widthMatch, gapFix: gapFix,
   };
 });
