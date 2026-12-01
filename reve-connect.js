@@ -33,7 +33,7 @@
   "use strict";
 
   var SCHEMA = "reve-connect/partner-config/1";
-  var VERSION = "1.3.0";
+  var VERSION = "1.3.1";
   /* The partner's Add to cart in its form: a submit button, and a <button> with no type is one (HTML's default).
      Antipodean's (Tailor theme, 2026-11-06) has no type: [type=submit] alone found nothing to fit the Rêve button
      under, and a page whose mount_after missed had no form to fall back on. */
@@ -541,6 +541,11 @@
    * that carry such a word and are something else ("Add to wishlist"). */
   var CART_WORDS = /\b(add|bag|cart|basket|buy|pre-?order|panier|warenkorb|carrito|cesta|carrello|sacola|winkelwagen)\b/i;
   var NOT_CART = /wish|favou?rite|size ?(guide|chart)|\bshare\b|\bzoom\b/i;
+  /* A quantity step whose label says "add" ("Add product quantity": Jonathan Cohen's and Wiederhoeft's minus button,
+   * 2026-11-30, and the Rêve button took its 42px width) is Add to cart only when it also names the cart
+   * ("Add to cart, quantity 1"). */
+  var QUANTITY = /\b(quantit\w*|qty|menge|cantidad|aantal)\b/i;
+  var CART_NOUN = /\b(bag|cart|basket|panier|warenkorb|carrito|cesta|carrello|sacola|winkelwagen)\b/i;
 
   /* How much a button looks like the partner's Add to cart. label: its words (aria-label, value, text); submit: a
    * type="submit" button; add: Shopify's name="add"; script: a type="button" button (an Add to cart the theme's
@@ -549,7 +554,7 @@
    * that is something else. */
   function cartRank(label, submit, add, script) {
     label = String(label || "");
-    if (NOT_CART.test(label)) return -1;
+    if (NOT_CART.test(label) || (QUANTITY.test(label) && !CART_NOUN.test(label))) return -1;
     if (add || CART_WORDS.test(label)) return 0;
     // L'Agence's (2026-11-24): "Select Size" until a size is picked, then Add to cart, in the same slot; last choice
     if (script) return SIZE_FIRST.test(label) ? 2 : -1;
@@ -789,7 +794,7 @@
     });
   }
 
-  Widget.prototype.mountButton = function () {
+  Widget.prototype.mountButton = function (again) {
     var self = this;
     var placed = placeholdersFor(this.handle);
     this.placed = placed.length > 0;
@@ -813,9 +818,43 @@
     }
     this.hosts.forEach(function (h) { self.drawButton(h); });
     this.watchWidth();
-    emit("reve_connect_view", { partner: this.cfg.partner.id, product: this.handle });
+    if (!again) emit("reve_connect_view", { partner: this.cfg.partner.id, product: this.handle });
     this.watchSeen();
   };
+
+  /* The theme drew its product section again and the button went with the old one, or stayed beside a form that is
+   * no longer the page's: back after the product form as it is now (into the placeholders as they are now), the same
+   * widget on the same page view, its panel and the shopper's picks untouched. -> false when there is nowhere to
+   * put it yet (the section is mid-swap). A button still on the page is never drawn again: it takes the new form
+   * (the size picked and Add to cart are read from it) and moves after it if it is not there already.
+   * putBacks / formSwaps count the two, for whoever measures (services/demo/evals/sizepick_eval.py). */
+  Widget.prototype.remount = function (form) {
+    if (!form && !placeholdersFor(this.handle).length) return false;
+    if (this.attached()) {
+      this.form = form;
+      this.formSwaps = (this.formSwaps || 0) + 1;
+      var self = this;
+      this.hosts.forEach(function (h) {
+        if (!self.placed && form && form.nextElementSibling !== h) form.insertAdjacentElement("afterend", h);
+        h.__reveCart = null;                                   // fitWidth's next look finds the Add to cart of today
+      });
+      if (form && this.widthRO) this.widthRO.observe(form);
+      return true;
+    }
+    this.putBacks = (this.putBacks || 0) + 1;
+    if (this.unwatchWidth) this.unwatchWidth();
+    if (this.seenIO) { this.seenIO.disconnect(); this.seenIO = null; }
+    (this.hosts || []).forEach(function (h) {
+      if (h.hasAttribute("data-reve-connect")) { columnWidth(h); h.__reveCart = null; }
+      else if (h.parentNode) h.parentNode.removeChild(h);
+    });
+    this.form = form;
+    this.mountButton(true);
+    return true;
+  };
+
+  /* The form the button was put after has left the page (the theme swapped it for a new one). */
+  Widget.prototype.formGone = function () { return !!this.form && !this.form.isConnected; };
 
   var MATCHED = ["width", "max-width", "min-width", "margin-left", "margin-right", "margin-top", "box-sizing"];
 
@@ -1344,6 +1383,8 @@
     setTimeout(function () { form.remove(); }, 1000);
   };
 
+  var REMOUNTS = 40;     // times a page view's button is put back after the page took it out
+
   function placeholderHandle() {
     var n = document.querySelector("[data-reve-connect][data-product-handle]");
     return n ? (n.getAttribute("data-product-handle") || "").toLowerCase() : "";
@@ -1376,9 +1417,26 @@
       return fetch("/products/" + handle + ".js").then(function (r) { return r.ok ? r.json() : null; })
         .then(productFacts, function () { return productFacts(null); });
     }
+    /* The same product, and its button is gone or its form is: the theme drew its product section again (Shopify's
+     * Horizon family at every size pick: JW Anderson, Lisa Yang, 2026-11-30; until 1.3.1 a page with its product in
+     * the address was never looked at again, and the button was gone for the rest of the visit). The button goes
+     * back (Widget.remount) on the same page view: no second pdp_view, and their Add to cart is counted on the new
+     * form. Nowhere to put it yet: the next change to the page asks again. REMOUNTS a page view at most: a page
+     * that takes the button out every time it is put back is left alone. */
+    function again(mine) {
+      if (mine.dead || mine.again >= REMOUNTS) return;
+      var form = findForm(mine.cfg);
+      if (!mine.w.remount(form)) return;
+      mine.again++;
+      if (mine.unwatch) mine.unwatch();
+      mine.unwatch = watchBuys(mine.cfg, mine.tr, mine.facts, form);
+    }
     function start() {
       var handle = handleNow();
-      if (live && live.handle === handle && (!live.w || live.w.attached())) return;  // loading, nothing to show, or shown
+      if (live && live.handle === handle) {
+        if (live.w && (!live.w.attached() || live.w.formGone())) again(live);
+        return;                                                // loading, nothing to show, shown, or put back
+      }
       if (live) {
         live.dead = true;
         if (live.w) live.w.destroy();
@@ -1387,7 +1445,7 @@
       }
       live = null;
       if (!handle) return;
-      var mine = live = { handle: handle, w: null, dead: false, tr: null, unwatch: null };
+      var mine = live = { handle: handle, w: null, dead: false, tr: null, unwatch: null, cfg: null, again: 0 };
       var loaded = null;
       config().then(function (cfg) {
         if (!cfg || mine.dead) return null;
@@ -1427,7 +1485,7 @@
           return;
         }
         var w = new Widget(cfg, handle, product, form);
-        mine.w = w;
+        mine.w = w; mine.cfg = cfg;
         w.tr = mine.tr; w.facts = mine.facts;
         w.syncUnitFromPage();
         mine.tr.track("pdp_view", Object.assign({ state: "shown" }, mine.view));
@@ -1437,11 +1495,13 @@
         window.ReveConnect.instance = w;
       }).catch(function () { /* never break the partner page */ });
     }
-    /* A storefront that renders pages in the browser (PWA Kit) draws the product page's placeholder after load
-     * and swaps it, or its product, on every move to another product. The button follows. A page whose product
-     * is in its address or in the script tag never needs this. */
+    /* The button follows the page after load. A storefront that renders pages in the browser (PWA Kit) draws the
+     * product page's placeholder late and swaps it, or its product, on every move to another product; a theme that
+     * draws its product section again takes the button out with the old one (again, above), whether the product is
+     * in the address, in the script tag or in a placeholder. One look per burst of changes; with the button in
+     * place a look reads the handle and two nodes and writes nothing. */
     function watch() {
-      if (fixed || productHandleFromPath(location.pathname) || typeof MutationObserver !== "function") return;
+      if (typeof MutationObserver !== "function") return;
       var queued = false;
       new MutationObserver(function () {
         if (queued) return;
