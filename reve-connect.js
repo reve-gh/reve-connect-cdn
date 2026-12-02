@@ -33,7 +33,7 @@
   "use strict";
 
   var SCHEMA = "reve-connect/partner-config/1";
-  var VERSION = "1.3.1";
+  var VERSION = "1.3.2";
   /* The partner's Add to cart in its form: a submit button, and a <button> with no type is one (HTML's default).
      Antipodean's (Tailor theme, 2026-11-06) has no type: [type=submit] alone found nothing to fit the Rêve button
      under, and a page whose mount_after missed had no form to fall back on. */
@@ -906,6 +906,8 @@
         h.style.setProperty("margin-right", "auto", "important");
         h.__reveMatched = window.innerWidth || 1;
       }
+      // and its height: a theme sets Add to cart's height with its fonts, or another for a phone
+      fitUnderAddToCart(h.shadowRoot && h.shadowRoot.querySelector("button.cta"), atc);
       // and GAP under it: a theme that zeroes what follows its form left the button glued to Add to cart once both
       // were one width (AYR, Altuzarra, Jean Erica, Kamperett, 2026-11-24). Three looks: margins collapse
       for (var j = 0; j < 3; j++) {
@@ -995,13 +997,17 @@
     this.hosts = [];
   };
 
-  /* Quieter than Add to cart means never taller than it. have/want: the two buttons' heights; pads: the Rêve
-     button's vertical padding today. -> the vertical padding that puts it a hair under, never below 4px; null when
-     it already is under (or nothing to measure). Amanda Uprichard's Add to cart is 29px (2026-10-22); ours was 39. */
+  /* The Rêve button is as tall as Add to cart, never taller. have/want: the two buttons' heights; pads: the Rêve
+     button's vertical padding today. -> the vertical padding that puts it at Add to cart's height (under it by less
+     than half a pixel: quarter pixels, as the words are 18.59px tall in most fonts and whole pixels left it up to 2px
+     short), never below 4px; null when it already is within a pixel under (or nothing to measure). Amanda Uprichard's
+     Add to cart is 29px (2026-10-22); ours was 39. Sam 2026-12-01 on Maximilian: "The button is smaller than the add
+     to cart button": 39px under a 48px ADD TO CART, as wide as it since 1.3.0. Quieter stays the hairline border and
+     no fill. */
   function fitPadding(have, want, padTop, padBottom) {
-    if (!(have > 0) || !(want > 0) || have < want) return null;
+    if (!(have > 0) || !(want > 0) || (have <= want && have >= want - 1)) return null;
     var content = have - (padTop || 0) - (padBottom || 0);
-    return Math.max(4, Math.floor((want - 1 - content) / 2));
+    return Math.max(4, Math.floor((want - content) * 2) / 4);
   }
 
   /* atc: the Add to cart this button matches (cartFor). */
