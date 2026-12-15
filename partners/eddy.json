@@ -1,6 +1,6 @@
 {
  "schema": "reve-connect/partner-config/1",
- "built_at": "2026-11-30T19:52:07+00:00",
+ "built_at": "2026-12-15T10:56:59+00:00",
  "partner": {
   "id": "eddy",
   "name": "EDDY",
@@ -146,57 +146,6 @@
        "days": 14,
        "nights": 13,
        "selling_plan_id": 694020047212,
-       "price_cents": 11500
-      }
-     ]
-    }
-   ]
-  },
-  "daisy-dress-bubblegum-lagoon": {
-   "reve_handle": "daisy-dress",
-   "title": "Daisy Dress in Bubblegum Lagoon",
-   "image": "https://cdn.shopify.com/s/files/1/0954/9247/3196/files/Hot_Pink_Tiered_Fringe_Dress.png?v=1791546707",
-   "retail_cents": 45800,
-   "fixed_fees": [
-    {
-     "name": "Cleaning",
-     "price_cents": 0
-    },
-    {
-     "name": "Shipping",
-     "price_cents": 0
-    }
-   ],
-   "units": [
-    {
-     "variant_id": 67657322266988,
-     "size": "M",
-     "partner_variant_ids": [
-      48671818547456
-     ],
-     "periods": [
-      {
-       "global_id": "gid://supercycle/CalendarOption/280488",
-       "label": "4 days",
-       "days": 4,
-       "nights": 3,
-       "selling_plan_id": 694110880108,
-       "price_cents": 7000
-      },
-      {
-       "global_id": "gid://supercycle/CalendarOption/280489",
-       "label": "7 days",
-       "days": 7,
-       "nights": 6,
-       "selling_plan_id": 694110912876,
-       "price_cents": 9000
-      },
-      {
-       "global_id": "gid://supercycle/CalendarOption/280490",
-       "label": "14 days",
-       "days": 14,
-       "nights": 13,
-       "selling_plan_id": 694110945644,
        "price_cents": 11500
       }
      ]
