@@ -1,6 +1,6 @@
 {
  "schema": "reve-connect/partner-config/1",
- "built_at": "2026-12-15T10:56:59+00:00",
+ "built_at": "2026-12-21T21:47:45+00:00",
  "partner": {
   "id": "eddy",
   "name": "EDDY",
@@ -231,55 +231,6 @@
        "nights": 13,
        "selling_plan_id": 693888352620,
        "price_cents": 15000
-      }
-     ]
-    }
-   ]
-  },
-  "desirae-embroidered-beaded-blazer-light-gold-mini-geometric-floral-embroidery": {
-   "reve_handle": "desirae-embroidered-beaded-blazer-light-gold-mini-geometric-floral-embroidery",
-   "title": "Desirae Blazer",
-   "image": "https://cdn.shopify.com/s/files/1/0954/9247/3196/files/desirae-embroidered-beaded-blazer-light-gold-min_model_front_3x4_1K.jpg?v=1785183438",
-   "retail_cents": 44800,
-   "fixed_fees": [
-    {
-     "name": "Cleaning",
-     "price_cents": 0
-    },
-    {
-     "name": "Shipping",
-     "price_cents": 0
-    }
-   ],
-   "units": [
-    {
-     "variant_id": 54097020387692,
-     "size": "L",
-     "partner_variant_ids": [],
-     "periods": [
-      {
-       "global_id": "gid://supercycle/CalendarOption/198019",
-       "label": "4 days",
-       "days": 4,
-       "nights": 3,
-       "selling_plan_id": 694024503660,
-       "price_cents": 6500
-      },
-      {
-       "global_id": "gid://supercycle/CalendarOption/198020",
-       "label": "7 days",
-       "days": 7,
-       "nights": 6,
-       "selling_plan_id": 694024536428,
-       "price_cents": 9000
-      },
-      {
-       "global_id": "gid://supercycle/CalendarOption/198021",
-       "label": "14 days",
-       "days": 14,
-       "nights": 13,
-       "selling_plan_id": 694024569196,
-       "price_cents": 11000
       }
      ]
     }
