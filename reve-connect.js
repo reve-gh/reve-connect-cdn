@@ -22,6 +22,8 @@
  * A partner who sends these to their own Google Analytics (config partner.ga4, 2026-10-29) gets one more field per
  * batch: the store's own GA client and session ids, read from its _ga and _ga_<stream> cookies (never written), so
  * Rêve's services/ga4 can put the button's events and the paid rental on the same visitor in that partner's GA.
+ * A partner with google_tag on (2026-12-22) needs no key for the button's events: the script hands them to the Google
+ * tag already on their page, which puts them in their Google Analytics on the visitor and session it already has.
  */
 (function (root, factory) {
   var core = factory();
@@ -33,7 +35,7 @@
   "use strict";
 
   var SCHEMA = "reve-connect/partner-config/1";
-  var VERSION = "1.4.0";
+  var VERSION = "1.5.0";
   /* The partner's Add to cart in its form: a submit button, and a <button> with no type is one (HTML's default).
      Antipodean's (Tailor theme, 2026-11-06) has no type: [type=submit] alone found nothing to fit the Rêve button
      under, and a page whose mount_after missed had no form to fall back on. */
@@ -323,6 +325,30 @@
     return out;
   }
 
+  /* One of the button's events as the events the store's own Google Analytics gets, [[name, params], ...]; none for the
+   * steps that stay Rêve's. services/ga4/forward.py sends the same names and params from the server; both are held to
+   * contracts/ga-events.v1.json. In a visitor test the page view also sends its group as an event of its own: a GA
+   * segment can be built on an event's name with nothing set up, and on a parameter (reve_group) only once the store
+   * has registered it. */
+  function googleEvents(name, p) {
+    p = p || {};
+    if (name === "pdp_view") {
+      var side = { holdout: "without_button", exposed: "with_button" }[p.cohort], group = side ? { reve_group: side } : {};
+      var view = p.state === "shown" ? ["reve_button_view", group]
+        : p.state === "suppressed" ? ["reve_button_hidden", Object.assign({ reve_reason: "deep_sale" }, group)]
+        : p.state === "holdout" ? ["reve_button_hidden", Object.assign({ reve_reason: "holdout" }, group)] : null;
+      if (!view) return [];
+      return side ? [view, ["reve_test_" + side, {}]] : [view];
+    }
+    if (name === "button_seen") return [["reve_button_seen", {}]];
+    if (name === "open") return [["reve_open", { reve_size_match: p.size_match ? "yes" : "no" }]];
+    if (name === "date_pick") return [["reve_dates_picked", { reve_days: p.days, reve_lead_days: p.lead_days }]];
+    if (name === "checkout") {
+      return [["reve_checkout", { value: Math.round(p.price_cents) / 100, currency: "USD", reve_size: p.size, reve_days: p.days }]];
+    }
+    return [];
+  }
+
   /* One beacon's body: the page view's facts once, then its events (at most 50). */
   function batchBody(meta, events) {
     var b = { v: 1, partner: meta.partner, pv: meta.pv, widget: VERSION, device: meta.device };
@@ -423,6 +449,8 @@
   /* The visitor test (partner.holdout_share, from partner.holdout_since): which group this shopper is in, the same on
    * every page and every visit. It keeps a visitor id on the device, so only shoppers who said yes to analytics are in
    * it; everyone else sees the button and is not counted. The start date is in the hash: a new test draws new groups.
+   * The shopper's id goes last: with the date last (1.4.0), two dates' hashes stayed alike, and a brand's second test
+   * kept up to 8 points too many, or too few, shoppers on the side they had.
    * ?reve_test=show / ?reve_test=hide on the address shows either side to whoever is checking the page (forced).
    * -> { cohort: "holdout" (no button) | "exposed", forced }, or null when no test runs or this shopper is not in it. */
   function testGroup(partner, answer, search) {
@@ -431,7 +459,7 @@
     if (look) return { cohort: look[1] === "hide" ? "holdout" : "exposed", forced: true };
     var seed = answer === true ? visitorSeed() : null;
     if (!seed) return null;
-    return { cohort: bucket(seed + ":" + partner.id + ":" + partner.holdout_since) < partner.holdout_share ? "holdout" : "exposed",
+    return { cohort: bucket(partner.id + ":" + partner.holdout_since + ":" + seed) < partner.holdout_share ? "holdout" : "exposed",
              forced: false };
   }
 
@@ -455,6 +483,62 @@
     return a;
   }
 
+  var GA_STREAM = /^G-[A-Z0-9]{4,20}$/;
+  var TAG_LOOK = 250;            // ms between looks for the store's Google tag
+  var TAG_GIVE_UP = 20000;       // ms after a page view's first event when the looking stops
+
+  /* The Google Analytics streams whose tag runs on this page. Google's script lists every tag it runs as a key of
+   * window.google_tag_manager (G- Analytics, AW- Ads, GTM- a container); it has no documented call for that. only: one
+   * stream's id, or true for every one. */
+  function googleStreams(only) {
+    var tags = window.google_tag_manager;
+    if (!tags || typeof tags !== "object") return [];
+    return Object.keys(tags).filter(function (k) { return GA_STREAM.test(k) && (only === true || k === only); });
+  }
+
+  /* One event through the store's own Google tag. send_to names the stream: without it the event also went to the
+   * store's Google Ads and Merchant Center tags, and to none at all where Tag Manager had loaded the tag (6 stores,
+   * 2026-12-22). gtag() is only a push of its arguments, so a page without the function gets the push. */
+  function tellGoogle(stream, name, params) {
+    var p = Object.assign({ send_to: stream }, params);
+    if (typeof window.gtag === "function") { window.gtag("event", name, p); return; }
+    window.dataLayer = window.dataLayer || [];
+    (function () { window.dataLayer.push(arguments); })("event", name, p);
+  }
+
+  /* One page view's events for the store's own Google Analytics (partner.google_tag). The tag can start after the
+   * button, and a store can have two (EDDY), so each stream gets every event of the page view once, from the
+   * first, whenever it appears within TAG_GIVE_UP. found(streams, ms) is told once: how many there were at the first
+   * look that found any, or 0 at the end. Nothing here throws into the page. */
+  function GoogleTag(only, found) {
+    this.only = only; this.found = found; this.log = []; this.sent = {}; this.began = null; this.timer = null; this.told = false;
+  }
+
+  GoogleTag.prototype.send = function (events) {
+    if (this.began === null) this.began = Date.now();
+    this.log = this.log.concat(events);
+    this.look();
+  };
+
+  GoogleTag.prototype.look = function () {
+    var self = this, waited = Date.now() - this.began, streams = [];
+    clearTimeout(this.timer); this.timer = null;
+    if (analyticsChoice() === false) { this.log = []; this.sent = {}; return; }       // a no since: nothing more goes
+    try {
+      streams = googleStreams(this.only);
+      streams.forEach(function (id) {
+        var from = self.sent[id] || 0;
+        self.sent[id] = self.log.length;                           // before the calls: one that throws is not tried again
+        self.log.slice(from).forEach(function (e) { tellGoogle(id, e[0], e[1]); });
+      });
+    } catch (e) { }
+    if (!this.told && (streams.length || waited >= TAG_GIVE_UP)) {
+      this.told = true;
+      this.found(streams.length, Math.min(waited, 600000));
+    }
+    if (waited < TAG_GIVE_UP) this.timer = setTimeout(function () { self.look(); }, TAG_LOOK);
+  };
+
   /* One product page view's events, queued and sent to Rêve's collector in text/plain beacons (no preflight, and
    * the page can close: a beacon still goes). Off without a collector address, for the shared demos and when the
    * shopper said no to analytics. While Shopify's consent API is still loading, events are held (held): sent on a
@@ -469,7 +553,11 @@
     this.ga4 = (cfg.partner && cfg.partner.ga4) || null;     // the partner's own GA stream: its ids ride on each batch
     this.test = false; this.group = null; this.held = false;
     this.answer = Promise.resolve(this.on ? analyticsChoice() : false);
+    this.google = null; this.forGoogle = [];                 // their own Google Analytics, through the tag on their page
     if (!this.on) return;
+    if (cfg.partner.google_tag) {
+      this.google = new GoogleTag(cfg.partner.google_tag, function (streams, ms) { self.track("google_tag", { streams: Math.min(streams, 20), ms: ms }); });
+    }
     this.onHide = function () { if (document.visibilityState === "hidden") self.flush(); };
     this.onLeave = function () { self.flush(); };
     document.addEventListener("visibilitychange", this.onHide);
@@ -479,7 +567,7 @@
       this.answer = new Promise(function (told) {
         whenConsent(function (yes) {
           self.held = false;
-          if (yes === false) self.stop(); else self.flush();
+          if (yes === false) self.stop(); else { self.flush(); self.passOn(); }
           told(yes);
         });
       });
@@ -496,6 +584,11 @@
     var self = this;
     this.queue.push({ e: name, s: this.seq++, t: Math.max(0, Date.now() - this.t0), product: this.product, p: props || {} });
     try { window.dispatchEvent(new CustomEvent("reve-connect:event", { detail: { name: name, props: props || {}, pv: this.pv } })); } catch (e) { }
+    // someone checking the page (?reve_test=, this.test) is not a shopper: their Google Analytics hears nothing of it
+    if (this.google && !this.test) {
+      googleEvents(name, props).forEach(function (e) { self.forGoogle.push([e[0], Object.assign({ reve_product: self.product.slice(0, 100) }, e[1])]); });
+      this.passOn();
+    }
     if (this.queue.length >= 20 || SEND_NOW[name]) this.flush();
     else if (!this.timer) this.timer = setTimeout(function () { self.timer = null; self.flush(); }, 1500);
   };
@@ -518,6 +611,13 @@
     }
   };
 
+  /* What is waiting for the store's own Google tag, under the same rule as Rêve's beacons: nothing before the shopper's
+   * answer, nothing after a no. */
+  Tracker.prototype.passOn = function () {
+    if (!this.forGoogle.length || this.held || analyticsChoice() === false) return;
+    this.google.send(this.forGoogle.splice(0));
+  };
+
   /* The shopper moved to another product without a reload: send what is left and stop listening. */
   Tracker.prototype.end = function () {
     if (!this.on) return;
@@ -535,7 +635,7 @@
 
   /* The shopper said no: what is queued is dropped and nothing more is recorded on this page view. */
   Tracker.prototype.stop = function () {
-    this.queue = [];
+    this.queue = []; this.forGoogle = [];
     this.end();
   };
 
@@ -1649,7 +1749,7 @@
     fromPrice: fromPrice, buttonNote: buttonNote, formatMoney: formatMoney, formatDay: formatDay, formatPropDate: formatPropDate,
     intentBody: intentBody, splitIntent: splitIntent, cartInput: cartInput, cartFormFields: cartFormFields,
     bucket: bucket, worthRenting: worthRenting, validConfig: validConfig, boot: boot,
-    pageViewId: pageViewId, deviceOf: deviceOf, productFacts: productFacts, sizeLabel: sizeLabel, batchBody: batchBody, gaIds: gaIds,
+    pageViewId: pageViewId, deviceOf: deviceOf, productFacts: productFacts, sizeLabel: sizeLabel, batchBody: batchBody, gaIds: gaIds, googleEvents: googleEvents,
     daysBetween: daysBetween, Tracker: Tracker, watchBuys: watchBuys, analyticsChoice: analyticsChoice, whenConsent: whenConsent, testGroup: testGroup, firstInTest: firstInTest, fitPadding: fitPadding,
     fitUnderAddToCart: fitUnderAddToCart, ADD_TO_CART: ADD_TO_CART, lightText: lightText,
     cartRank: cartRank, cartButton: cartButton, cartFor: cartFor, matchFor: matchFor, cartLabel: cartLabel, widthMatch: widthMatch, gapFix: gapFix,
