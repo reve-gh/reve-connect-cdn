@@ -7,7 +7,8 @@
   "storefront": "https://shopeddy.com",
   "holdout_share": 0.0,
   "mount_after": "form[data-type='add-to-cart-form']",
-  "min_buy_to_rent": 3.0
+  "min_buy_to_rent": 3.0,
+  "google_tag": true
  },
  "reve": {
   "storefront": "https://rentwithreve.com",

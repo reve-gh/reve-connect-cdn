@@ -7,7 +7,8 @@
   "storefront": "https://ullajohnson.com",
   "holdout_share": 0.0,
   "mount_after": "form.js-form-product",
-  "min_buy_to_rent": 3.0
+  "min_buy_to_rent": 3.0,
+  "google_tag": true
  },
  "reve": {
   "storefront": "https://rentwithreve.com",

@@ -9,7 +9,8 @@
   "platform": "sfcc",
   "mount_after": ".add-to-cart__button-wrap, .product_size_selector",
   "cart_button": "button.addToCart, button.product_size_selector",
-  "min_buy_to_rent": 3.0
+  "min_buy_to_rent": 3.0,
+  "google_tag": true
  },
  "reve": {
   "storefront": "https://rentwithreve.com",
