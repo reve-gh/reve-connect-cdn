@@ -33,7 +33,7 @@
   "use strict";
 
   var SCHEMA = "reve-connect/partner-config/1";
-  var VERSION = "1.3.2";
+  var VERSION = "1.4.0";
   /* The partner's Add to cart in its form: a submit button, and a <button> with no type is one (HTML's default).
      Antipodean's (Tailor theme, 2026-11-06) has no type: [type=submit] alone found nothing to fit the Rêve button
      under, and a page whose mount_after missed had no form to fall back on. */
@@ -245,7 +245,7 @@
     "cart { id checkoutUrl cost { totalAmount { amount currencyCode } } } " +
     "userErrors { field message code } warnings { code message } } }";
 
-  /* Stable 0..1 bucket per visitor for the optional holdout (cannibalisation test). */
+  /* Stable 0..1 bucket per visitor for the visitor test (testGroup). */
   function bucket(seed) {
     var h = 2166136261;
     for (var i = 0; i < seed.length; i++) { h ^= seed.charCodeAt(i); h = Math.imul(h, 16777619); }
@@ -369,12 +369,18 @@
     try { window.dispatchEvent(new CustomEvent("reve-connect:" + name.replace(/^reve_connect_/, ""), { detail: detail })); } catch (e) { }
   }
 
+  /* A random id kept on the device, only for the visitor test. null where the browser keeps nothing: until 1.4.0 it
+   * was the one word "anon", which put every such shopper in the same group. */
   function visitorSeed() {
     try {
       var k = "reve_connect_vid", v = localStorage.getItem(k);
-      if (!v) { v = Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem(k, v); }
+      if (!v) {
+        v = Math.random().toString(36).slice(2) + Date.now().toString(36);
+        localStorage.setItem(k, v);
+        if (localStorage.getItem(k) !== v) return null;
+      }
       return v;
-    } catch (e) { return "anon"; }
+    } catch (e) { return null; }
   }
 
   /* The shopper's analytics choice where the store asks for one: true, false, or null when the page has no way to
@@ -389,11 +395,58 @@
     return null;
   }
 
-  /* The holdout keeps a visitor id on the device, so it only runs for shoppers who said yes to analytics:
-   * "holdout" (no button), "exposed", or null (no holdout running, or no yes). */
-  function holdoutCohort(cfg) {
-    if (!(cfg.partner.holdout_share > 0) || analyticsChoice() !== true) return null;
-    return bucket(visitorSeed() + ":" + cfg.partner.id) < cfg.partner.holdout_share ? "holdout" : "exposed";
+  var CONSENT_LOOK = 100;        // ms between looks for Shopify's consent API while the page is still loading it
+  var CONSENT_GIVE_UP = 20000;   // ms after which a store that never loaded it counts as a no
+  var BUTTON_WAIT = 5000;        // ms the button waits for the answer, only while a visitor test runs
+
+  /* A Shopify page whose consent API has not loaded yet. It arrives after the page is ready: 0.9 to 2.1 s after on 5
+   * of 6 stores (2026-12-21), so a script that asks once, at the start, hears nothing on most page views. */
+  function consentPending() {
+    return analyticsChoice() === null && !!(window.Shopify && typeof window.Shopify.loadFeatures === "function");
+  }
+
+  /* done(answer) once: analyticsChoice() as soon as there is one. While a Shopify page is still loading its consent API
+   * this looks for it, and never loads it: Shopify.loadFeatures takes one version of a feature per page, so asking for
+   * another than the store's own gives an error (Couper, Ulla Johnson, Fanm Mon, 2026-12-21), and asking first could
+   * give it to the store's cookie banner instead. Every store looked at loads it by itself. Still none after 20 s
+   * counts as a no: nothing is sent. null = the page has no way to say. */
+  function whenConsent(done) {
+    if (!consentPending()) { done(analyticsChoice()); return; }
+    var began = Date.now(), look = setInterval(function () {
+      var choice = analyticsChoice();
+      if (choice === null && Date.now() - began < CONSENT_GIVE_UP) return;
+      clearInterval(look);
+      done(choice === true);
+    }, CONSENT_LOOK);
+  }
+
+  /* The visitor test (partner.holdout_share, from partner.holdout_since): which group this shopper is in, the same on
+   * every page and every visit. It keeps a visitor id on the device, so only shoppers who said yes to analytics are in
+   * it; everyone else sees the button and is not counted. The start date is in the hash: a new test draws new groups.
+   * ?reve_test=show / ?reve_test=hide on the address shows either side to whoever is checking the page (forced).
+   * -> { cohort: "holdout" (no button) | "exposed", forced }, or null when no test runs or this shopper is not in it. */
+  function testGroup(partner, answer, search) {
+    if (!(partner.holdout_share > 0)) return null;
+    var look = /[?&]reve_test=(show|hide)(?:&|$)/.exec(search || "");
+    if (look) return { cohort: look[1] === "hide" ? "holdout" : "exposed", forced: true };
+    var seed = answer === true ? visitorSeed() : null;
+    if (!seed) return null;
+    return { cohort: bucket(seed + ":" + partner.id + ":" + partner.holdout_since) < partner.holdout_share ? "holdout" : "exposed",
+             forced: false };
+  }
+
+  /* true the first time this shopper does `what` ("view" or "buy") in this test, on this device; false after. The
+   * report counts shoppers with it, not page views, and no visitor id ever leaves the device. */
+  function firstInTest(partner, what) {
+    try {
+      var k = "reve_connect_test", id = partner.id + ":" + partner.holdout_since;
+      var seen = JSON.parse(localStorage.getItem(k) || "null");
+      if (!seen || seen.id !== id) seen = { id: id };
+      if (seen[what]) return false;
+      seen[what] = 1;
+      localStorage.setItem(k, JSON.stringify(seen));
+      return true;
+    } catch (e) { return false; }
   }
 
   function randomBytes() {
@@ -404,7 +457,9 @@
 
   /* One product page view's events, queued and sent to Rêve's collector in text/plain beacons (no preflight, and
    * the page can close: a beacon still goes). Off without a collector address, for the shared demos and when the
-   * shopper said no to analytics. Keeps nothing on the device. track() never throws into the partner's page. */
+   * shopper said no to analytics. While Shopify's consent API is still loading, events are held (held): sent on a
+   * yes, dropped on a no and when the page closes first. Until 1.4.0 a no that loaded late still sent its page view.
+   * answer: a promise of the shopper's choice. Keeps nothing on the device. track() never throws into the page. */
   function Tracker(cfg, handle) {
     var self = this;
     this.url = (cfg.reve && cfg.reve.collect) || null;
@@ -412,11 +467,23 @@
     this.pv = pageViewId(randomBytes()); this.seq = 0; this.queue = []; this.t0 = Date.now(); this.once = {};
     this.on = !!this.url && this.partner !== "demo" && analyticsChoice() !== false;
     this.ga4 = (cfg.partner && cfg.partner.ga4) || null;     // the partner's own GA stream: its ids ride on each batch
+    this.test = false; this.group = null; this.held = false;
+    this.answer = Promise.resolve(this.on ? analyticsChoice() : false);
     if (!this.on) return;
     this.onHide = function () { if (document.visibilityState === "hidden") self.flush(); };
     this.onLeave = function () { self.flush(); };
     document.addEventListener("visibilitychange", this.onHide);
     window.addEventListener("pagehide", this.onLeave);
+    if (consentPending()) {
+      this.held = true;
+      this.answer = new Promise(function (told) {
+        whenConsent(function (yes) {
+          self.held = false;
+          if (yes === false) self.stop(); else self.flush();
+          told(yes);
+        });
+      });
+    }
   }
 
   // the moments a shopper is about to leave (a checkout tab, their cart, a closed panel): sent at once, not batched
@@ -435,12 +502,14 @@
 
   Tracker.prototype.flush = function () {
     clearTimeout(this.timer); this.timer = null;
+    if (this.held) return;                                         // no answer yet: the answer sends or drops them
+    if (this.queue.length && analyticsChoice() === false) { this.stop(); return; }     // a no since the last batch
     // read at each send, not once: the store's GA tag sets its cookies a moment after the page loads
     var ga = null;
     if (this.ga4 && this.queue.length) { try { ga = gaIds(document.cookie, this.ga4); } catch (e) { } }
     while (this.queue.length) {
       var body = JSON.stringify(batchBody({ partner: this.partner, pv: this.pv, device: deviceOf(window.innerWidth || 1024),
-        wd: navigator.webdriver === true, test: window.__reveConnectTest === true, ga: ga }, this.queue.splice(0, 50)));
+        wd: navigator.webdriver === true, test: this.test || window.__reveConnectTest === true, ga: ga }, this.queue.splice(0, 50)));
       var sent = false;
       try { sent = typeof navigator.sendBeacon === "function" && navigator.sendBeacon(this.url, new Blob([body], { type: "text/plain" })); } catch (e) { }
       if (!sent) {
@@ -452,10 +521,22 @@
   /* The shopper moved to another product without a reload: send what is left and stop listening. */
   Tracker.prototype.end = function () {
     if (!this.on) return;
-    this.flush();
     this.on = false;
     document.removeEventListener("visibilitychange", this.onHide);
     window.removeEventListener("pagehide", this.onLeave);
+    this.flush();
+  };
+
+  /* The page view's id for a Rêve cart, which joins a paid booking to its visit: only once the shopper may be counted,
+   * so null while their answer is still loading and after a no. */
+  Tracker.prototype.cartId = function () {
+    return this.on && !this.held && analyticsChoice() !== false ? this.pv : null;
+  };
+
+  /* The shopper said no: what is queued is dropped and nothing more is recorded on this page view. */
+  Tracker.prototype.stop = function () {
+    this.queue = [];
+    this.end();
   };
 
   // the partner's express checkout buttons (Shop Pay, Buy it now) as Shopify themes draw them
@@ -468,18 +549,23 @@
     if (!tr || !tr.on) return function () { };
     var sel = cfg.partner.cart_button, last = 0;
     function variant(f) { return facts.variants[String(readPartnerVariant(f || form) || "")] || null; }
+    // in a visitor test, a shopper's first Add to cart or Buy it now says so: the report counts buyers, not presses
+    function buy(name, props) {
+      if (tr.group && firstInTest(cfg.partner, "buy")) props.first = true;
+      tr.track(name, props);
+    }
     function addPress(f) {
       var now = Date.now();
       if (now - last < 1500) return;
       last = now;
       var v = variant(f);
-      tr.track("buy_add_to_cart", { partner_size: sizeLabel(v), buy_cents: v && v.price != null ? v.price : facts.buy });
+      buy("buy_add_to_cart", { partner_size: sizeLabel(v), buy_cents: v && v.price != null ? v.price : facts.buy });
     }
     function inForm(t) { return form && form.contains && form.contains(t); }
     function onClick(e) {
       var t = e.target;
       if (!t || !t.closest) return;
-      if (t.closest(BUY_NOW)) { tr.track("buy_now", { partner_size: sizeLabel(variant()) }); return; }
+      if (t.closest(BUY_NOW)) { buy("buy_now", { partner_size: sizeLabel(variant()) }); return; }
       var add = sel ? t.closest(sel) : (inForm(t) && t.closest("button[type='submit'], input[type='submit'], [name='add']"));
       if (add && !add.disabled) addPress(add.form || null);
     }
@@ -606,6 +692,21 @@
       atc = cartButton(n, cartSel, 0, column);
     }
     return atc;
+  }
+
+  /* What a host takes its width, left edge and height from: the partner's match_button when one is on screen in its
+   * column, else its Add to cart (cartFor). Sam 2026-12-17 on Coniglio Palm Beach: "the button is not sized the same
+   * as the other button": the theme puts ADD TO CART beside the quantity box (736px of an 833px row) and Buy with
+   * Shop Pay under both at the row's full width, so the Rêve button under Shop Pay matched the narrower one and
+   * left the quantity box's 97px empty. Opt-in per partner: without match_button nothing changes. */
+  function matchFor(host, form, partner) {
+    partner = partner || {};
+    return (partner.match_button && cartFor(host, form, partner.match_button)) || cartFor(host, form, partner.cart_button);
+  }
+
+  /* e matches the selector list sel (false for one the browser cannot parse). */
+  function matches(e, sel) {
+    try { return !!(e && e.matches && e.matches(sel)); } catch (err) { return false; }
   }
 
   /* Where a host goes to match its Add to cart: hostRect and atcRect as laid out now, marginLeft the host's margin-left
@@ -879,14 +980,16 @@
    * its Add to cart's width and left edge (cartFor, widthMatch): 16 Arlington's button stopped at 70% of Add to cart,
    * Kamperett's ran 540px beside a 300px one, Hayley Menzies' sat left of a centred Pre-order. Measured again when
    * the page moves (watchWidth). With no Add to cart on screen the host keeps its last match until the window
-   * changes size, then goes back to its buy column (columnWidth). */
+   * changes size, then goes back to its buy column (columnWidth). A partner's match_button stands in for Add to cart
+   * here (matchFor); until one is on screen (Shopify draws Shop Pay after the page) the host matches Add to cart and
+   * looks for it again at every pass. */
   Widget.prototype.fitWidth = function () {
-    var self = this;
+    var self = this, want = this.cfg.partner.match_button;
     (this.hosts || []).forEach(function (h) {
       if (!h.isConnected || !h.getClientRects().length) return;
       var atc = h.__reveCart;
-      if (!atc || !atc.isConnected || !shown(atc)) {
-        atc = h.__reveCart = cartFor(h, self.form, self.cfg.partner.cart_button);
+      if (!atc || !atc.isConnected || !shown(atc) || (want && !matches(atc, want))) {
+        atc = h.__reveCart = matchFor(h, self.form, self.cfg.partner);
         if (atc && self.widthRO) self.widthRO.observe(atc);
       }
       if (!atc) {
@@ -1046,7 +1149,7 @@
     shadow.appendChild(el("style", { text: CSS_BUTTON }));
     shadow.appendChild(rc);
     if (lightText(getComputedStyle(host).color)) rc.classList.add("dark");
-    fitUnderAddToCart(rc.querySelector("button.cta"), host.__reveCart = cartFor(host, this.form, this.cfg.partner.cart_button));
+    fitUnderAddToCart(rc.querySelector("button.cta"), host.__reveCart = matchFor(host, this.form, this.cfg.partner));
     // drop "Rent it through" whole when the partner's font and column can't fit it (it shrinks first), then "from"
     // and the arrow when even that does not fit (tight). Not a container query: containment would collapse the
     // button in a theme that sizes it to its content.
@@ -1346,7 +1449,7 @@
           throw new Error("taken");
         }
         var opts = { intentAttributes: intent.attributes, unit: cur.unit, period: cur.period, startIso: start, partnerId: cfg.partner.id, partnerHandle: self.handle,
-                     pv: self.tr && self.tr.on ? self.tr.pv : null };
+                     pv: self.tr ? self.tr.cartId() : null };
         return self.createCart(opts).then(function (url) { return { url: url, opts: opts }; });
       })
       .then(function (res) {
@@ -1455,7 +1558,7 @@
       var loaded = null;
       config().then(function (cfg) {
         if (!cfg || mine.dead) return null;
-        loaded = cfg;
+        loaded = mine.cfg = cfg;
         var tr = mine.tr = new Tracker(cfg, handle);
         var product = cfg.products[handle];
         if (!product) { tr.track("pdp_view", { state: "not_stocked" }); return null; }
@@ -1463,35 +1566,47 @@
           if (mine.dead) return null;
           mine.facts = facts;
           var view = mine.view = { buy_cents: facts.buy, compare_cents: facts.compare, from_cents: fromPrice(product) };
-          var cohort = holdoutCohort(cfg);
-          if (cohort) view.cohort = cohort;
-          // no button on this page: the view still counts, and so do their Add to cart presses (the holdout's
-          // comparison, and buy-vs-rent on deep-sale pages)
-          function noButton(state) {
-            tr.track("pdp_view", Object.assign({ state: state }, view));
-            mine.unwatch = watchBuys(cfg, tr, facts, findForm(cfg));
-            return null;
-          }
-          if (cohort === "holdout") {
-            emit("reve_connect_holdout", { partner: cfg.partner.id, product: handle });
-            return noButton("holdout");
-          }
           if (!worthRenting(facts.buy, fromPrice(product), cfg.partner.min_buy_to_rent)) {
             emit("reve_connect_suppressed", { partner: cfg.partner.id, product: handle, buy_cents: facts.buy || 0 });
-            return noButton("suppressed");
+            noButton(mine, "suppressed");
+            return null;
           }
           return product;
         });
       }).then(function (product) {
         if (!product || mine.dead) return;
+        // with a visitor test running the button waits for the shopper's analytics choice, which decides whether they
+        // are in it: shown first and taken away would put both groups in front of the button
+        if (loaded.partner.holdout_share > 0) {
+          var late = new Promise(function (go) { setTimeout(function () { go(null); }, BUTTON_WAIT); });
+          return Promise.race([mine.tr.answer, late]).then(function (yes) { place(product, yes); });
+        }
+        place(product, null);
+      }).catch(function () { /* never break the partner page */ });
+
+      /* The button, or for a shopper in the test's group without one, the page as it was. The group is drawn last, once
+       * the button could be here (not on a deep sale, with a place for it), so the two groups see the same pages. */
+      function place(product, answer) {
+        if (mine.dead) return;
         var cfg = loaded;
         var form = findForm(cfg);
         if (!form && !placeholdersFor(handle).length) {
           mine.tr.track("pdp_view", Object.assign({ state: "no_form" }, mine.view));
           return;
         }
+        var group = testGroup(cfg.partner, answer, location.search);
+        if (group) {
+          mine.view.cohort = group.cohort;
+          if (group.forced) mine.tr.test = true;                    // someone checking the page: stored, never reported
+          else {
+            mine.tr.group = group.cohort;
+            if (firstInTest(cfg.partner, "view")) mine.view.first = true;
+            emit("reve_connect_" + group.cohort, { partner: cfg.partner.id, product: handle });
+          }
+          if (group.cohort === "holdout") { noButton(mine, "holdout"); return; }
+        }
         var w = new Widget(cfg, handle, product, form);
-        mine.w = w; mine.cfg = cfg;
+        mine.w = w;
         w.tr = mine.tr; w.facts = mine.facts;
         w.syncUnitFromPage();
         mine.tr.track("pdp_view", Object.assign({ state: "shown" }, mine.view));
@@ -1499,7 +1614,13 @@
         mine.unwatch = watchBuys(cfg, mine.tr, mine.facts, form);
         if (form) w.syncTimer = setInterval(function () { if (!w.wrap || !w.wrap.classList.contains("open")) w.syncUnitFromPage(); }, 600);
         window.ReveConnect.instance = w;
-      }).catch(function () { /* never break the partner page */ });
+      }
+    }
+    /* No button on this page: the view still counts, and so do their Add to cart presses (the visitor test's
+     * comparison, and buy-vs-rent on deep-sale pages). */
+    function noButton(mine, state) {
+      mine.tr.track("pdp_view", Object.assign({ state: state }, mine.view));
+      mine.unwatch = watchBuys(mine.cfg, mine.tr, mine.facts, findForm(mine.cfg));
     }
     /* The button follows the page after load. A storefront that renders pages in the browser (PWA Kit) draws the
      * product page's placeholder late and swaps it, or its product, on every move to another product; a theme that
@@ -1529,8 +1650,8 @@
     intentBody: intentBody, splitIntent: splitIntent, cartInput: cartInput, cartFormFields: cartFormFields,
     bucket: bucket, worthRenting: worthRenting, validConfig: validConfig, boot: boot,
     pageViewId: pageViewId, deviceOf: deviceOf, productFacts: productFacts, sizeLabel: sizeLabel, batchBody: batchBody, gaIds: gaIds,
-    daysBetween: daysBetween, Tracker: Tracker, watchBuys: watchBuys, analyticsChoice: analyticsChoice, fitPadding: fitPadding,
+    daysBetween: daysBetween, Tracker: Tracker, watchBuys: watchBuys, analyticsChoice: analyticsChoice, whenConsent: whenConsent, testGroup: testGroup, firstInTest: firstInTest, fitPadding: fitPadding,
     fitUnderAddToCart: fitUnderAddToCart, ADD_TO_CART: ADD_TO_CART, lightText: lightText,
-    cartRank: cartRank, cartButton: cartButton, cartFor: cartFor, cartLabel: cartLabel, widthMatch: widthMatch, gapFix: gapFix,
+    cartRank: cartRank, cartButton: cartButton, cartFor: cartFor, matchFor: matchFor, cartLabel: cartLabel, widthMatch: widthMatch, gapFix: gapFix,
   };
 });
